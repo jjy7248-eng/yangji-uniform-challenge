@@ -1,0 +1,286 @@
+function pad(num){return String(num).length<2?"0"+num:String(num)}
+function formatDate(date){return date.getFullYear()+"-"+pad(date.getMonth()+1)+"-"+pad(date.getDate())}
+function makeDateFromKey(key){var parts=key.split("-");return new Date(Number(parts[0]),Number(parts[1])-1,Number(parts[2]),0,0,0)}
+function arrayHas(arr,val){for(var i=0;i<arr.length;i++){if(arr[i]===val){return true}}return false}
+function makeValidDates(){
+var list=[];
+var cursor=new Date(CHALLENGE_START.getTime());
+cursor.setHours(0,0,0,0);
+var end=new Date(CHALLENGE_END.getTime());
+end.setHours(0,0,0,0);
+while(cursor<=end){
+var key=formatDate(cursor);
+if(!arrayHas(EXCLUDED_DATES,key)){list.push(key)}
+cursor.setDate(cursor.getDate()+1);
+}
+return list;
+}
+function getWorkingDate(){
+if(testMode.checked&&testDate.value){
+var parts=testDate.value.split("-");
+return new Date(Number(parts[0]),Number(parts[1])-1,Number(parts[2]),9,0,0);
+}
+return new Date();
+}
+function getKoreanDate(date){
+var weekdays=["일","월","화","수","목","금","토"];
+return date.getFullYear()+"년 "+(date.getMonth()+1)+"월 "+date.getDate()+"일 ("+weekdays[date.getDay()]+")";
+}
+function isInRange(date){return date>=CHALLENGE_START&&date<=CHALLENGE_END}
+function isChallengeDate(date){return isInRange(date)&&arrayHas(VALID_DATES,formatDate(date))}
+function getChallengeSeq(date){
+var key=formatDate(date);
+for(var i=0;i<VALID_DATES.length;i++){if(VALID_DATES[i]===key){return i+1}}
+return -1;
+}
+function getChallengeProgress(date){
+if(date<CHALLENGE_START){return 0}
+if(date>CHALLENGE_END){return TOTAL_DAYS}
+var key=formatDate(date);
+var count=0;
+for(var i=0;i<VALID_DATES.length;i++){if(VALID_DATES[i]<=key){count++}}
+return count;
+}
+function isValidStudentId(value){
+if(!/^[0-9]{4}$/.test(value)){return false}
+var n=Number(value);
+for(var i=0;i<VALID_RANGES.length;i++){
+if(n>=VALID_RANGES[i][0]&&n<=VALID_RANGES[i][1]){return true}
+}
+return false;
+}
+function getRecords(){
+try{
+var raw=localStorage.getItem(STORAGE_KEY);
+var data=JSON.parse(raw||"[]");
+if(Object.prototype.toString.call(data)==="[object Array]"){return data}
+return [];
+}catch(error){return []}
+}
+function saveRecords(records){localStorage.setItem(STORAGE_KEY,JSON.stringify(records))}
+function getStudentDoneDates(id){
+var records=getRecords();
+var seen={};
+for(var i=0;i<records.length;i++){
+if(records[i].id===id&&arrayHas(VALID_DATES,records[i].date)){seen[records[i].date]=true}
+}
+var arr=[];
+for(var key in seen){if(seen.hasOwnProperty(key)){arr.push(key)}}
+return arr;
+}
+function setMessage(type,icon,text){
+message.className=("message "+(type||"")).replace(/\s+$/,"");
+message.innerHTML=""+icon+""+text+"";
+}
+function updateStatus(){
+var now=getWorkingDate();
+var key=formatDate(now);
+var seq=getChallengeSeq(now);
+var canVerify=isChallengeDate(now);
+currentDate.textContent=getKoreanDate(now);
+if(canVerify){
+dateStatus.textContent="인증 가능 🟢 / "+seq+"일차";
+dateStatus.className="info-value active";
+}else{
+dateStatus.className="info-value inactive";
+dateStatus.textContent=isInRange(now)?"인증 불가 🔴 / 제외 날짜":"인증 불가 🔴 / 기간 외";
+}
+var progress=getChallengeProgress(now);
+var progressPercent=Math.round(progress/TOTAL_DAYS100);
+challengeProgressText.textContent=progress+" / "+TOTAL_DAYS+"일";
+challengeProgressFill.style.width=progressPercent+"%";
+challengeProgressDesc.textContent=canVerify?"오늘은 챌린지 "+seq+"일차 인증 가능일입니다.":"오늘은 인증이 진행되지 않는 날입니다.";
+summaryDate.textContent=key;
+challengeDay.textContent=seq>0?seq+"일차":"-";
+updateStudentProgress(studentId.value.replace(/[^0-9]/g,""));
+updateStats();
+renderDates();
+}
+function updateStudentProgress(id){
+if(!isValidStudentId(id)){
+studentProgressText.textContent="0 / "+TOTAL_DAYS+"일";
+studentProgressFill.style.width="0%";
+studentProgressDesc.textContent="학번 입력 후 개인별 인증 완료 일수 표시";
+return;
+}
+var done=getStudentDoneDates(id);
+var percent=Math.round(done.length/TOTAL_DAYS100);
+studentProgressText.textContent=done.length+" / "+TOTAL_DAYS+"일";
+studentProgressFill.style.width=percent+"%";
+studentProgressDesc.textContent=id+"번 인증 완료율 "+percent+"%";
+}
+function handleSubmit(event){
+event.preventDefault();
+var id=studentId.value.replace(/[^0-9]/g,"");
+var now=getWorkingDate();
+var key=formatDate(now);
+if(!isValidStudentId(id)){
+showPopup("❌","인증 실패","참여 가능 학번 범위에 포함되지 않습니다.");
+setMessage("error","❌","참여 가능 학번 범위에 포함되지 않습니다.");
+studentId.focus();
+return;
+}
+if(!isChallengeDate(now)){
+showPopup("📅","인증 불가능한 날짜",key+"은 교복 인증 챌린지 미진행일입니다.");
+setMessage("warn","📅","오늘은 인증 가능 날짜가 아닙니다.");
+return;
+}
+var records=getRecords();
+for(var i=0;i<records.length;i++){
+if(records[i].id===id&&records[i].date===key){
+showPopup("⚠️","이미 인증 완료",id+"번 인증 기록이 오늘 이미 존재합니다.");
+setMessage("warn","⚠️",id+"번은 오늘 이미 인증을 완료했습니다.");
+updateStudentProgress(id);
+return;
+}
+}
+records.push({id:id,date:key,time:now.toLocaleTimeString("ko-KR",{hour12:false,hour:"2-digit",minute:"2-digit",second:"2-digit"})});
+saveRecords(records);
+showPopup("🎉","교복 인증 성공",id+"번 오늘의 교복 인증이 완료되었습니다.");
+setMessage("success","🎉",id+"번 오늘 교복 인증 성공");
+fireConfetti();
+studentId.value="";
+updateStatus();
+updateStudentProgress("");
+}
+function fireConfetti(){
+if(typeof confetti!=="function"){return}
+var duration=2800;
+var end=Date.now()+duration;
+var colors=["#2563eb","#06b6d4","#f59e0b","#ec4899","#22c55e","#fde047"];
+(function frame(){
+confetti({particleCount:7,angle:60,spread:65,origin:{x:0,y:.72},colors:colors});
+confetti({particleCount:7,angle:120,spread:65,origin:{x:1,y:.72},colors:colors});
+confetti({particleCount:5,spread:100,startVelocity:45,origin:{x:.5,y:.68},colors:colors});
+if(Date.now()<end){requestAnimationFrame(frame)}
+})();
+}
+function showPopup(icon,title,msg){
+popupIcon.textContent=icon;
+popupTitle.textContent=title;
+popupMsg.textContent=msg;
+popupWrap.style.display="flex";
+}
+function closePopup(){popupWrap.style.display="none"}
+function updateStats(){
+var now=getWorkingDate();
+var key=formatDate(now);
+var records=getRecords();
+var today=[];
+for(var i=0;i<records.length;i++){if(records[i].date===key){today.push(records[i])}}
+today.sort(function(a,b){return a.time.localeCompare(b.time)});
+todayCount.textContent=today.length;
+totalCount.textContent=records.length;
+if(today.length===0){
+statsList.innerHTML='인증 완료 기록 없음';
+return;
+}
+var html="";
+for(var j=0;j<today.length;j++){
+html+='학번 '+today[j].id+''+today[j].time+'';
+}
+statsList.innerHTML=html;
+}
+function resetRecords(){
+var ok=window.confirm("교복 인증 기록을 전부 초기화하시겠습니까?");
+if(!ok){return}
+localStorage.removeItem(STORAGE_KEY);
+setMessage("warn","🧹","인증 기록이 초기화되었습니다.");
+updateStatus();
+}
+function getPageUrl(){
+var url=window.location.href.split("#")[0];
+if(url.indexOf("?")>-1){url=url.split("?")[0]}
+if(url.slice(-10)==="index.html"){url=url.slice(0,-10)}
+return url;
+}
+function generateQr(){
+var url=qrUrl.value.replace(/^\s+|\s+$/g,"");
+if(!url){url=getPageUrl();qrUrl.value=url}
+qrBox.innerHTML="";
+if(typeof QRCode!=="function"){
+qrBox.innerHTML='QR 라이브러리 로드 실패인터넷 연결 확인';
+qrStatus.textContent="QR 코드 라이브러리 로드 상태 확인 필요";
+return;
+}
+try{
+new QRCode(qrBox,{text:url,width:190,height:190,colorDark:"#111827",colorLight:"#ffffff",correctLevel:QRCode.CorrectLevel.H});
+qrStatus.textContent="생성 주소: "+url;
+}catch(error){
+qrBox.innerHTML='QR 생성 실패';
+qrStatus.textContent="QR 코드 생성 중 오류 발생";
+}
+}
+function copyQrUrl(){
+var text=qrUrl.value.replace(/^\s+|\s+$/g,"");
+if(!text){return}
+if(navigator.clipboard&&navigator.clipboard.writeText){
+navigator.clipboard.writeText(text).then(function(){qrStatus.textContent="접속 주소 복사 완료"});
+}else{
+qrUrl.focus();
+qrUrl.select();
+try{document.execCommand("copy");qrStatus.textContent="접속 주소 복사 완료"}catch(error){qrStatus.textContent="주소 복사 실패"}
+}
+}
+function openQrUrl(){
+var url=qrUrl.value.replace(/^\s+|\s+$/g,"");
+if(url){window.open(url,"_blank")}
+}
+function renderDates(){
+var todayKey=formatDate(getWorkingDate());
+var id=studentId.value.replace(/[^0-9]/g,"");
+var done=isValidStudentId(id)?getStudentDoneDates(id):[];
+var html="";
+for(var i=0;i<VALID_DATES.length;i++){
+var key=VALID_DATES[i];
+var date=makeDateFromKey(key);
+var month=date.getMonth()+1;
+var day=date.getDate();
+var weekdays=["일","월","화","수","목","금","토"];
+var weekday=weekdays[date.getDay()];
+var cls="date-chip";
+if(key===todayKey){cls+=" today"}
+if(arrayHas(done,key)){cls+=" done"}
+html+=''+month+'/'+day+''+weekday+''+(arrayHas(done,key)?"완료":(i+1)+"일차")+'';
+}
+dateList.innerHTML=html;
+}
+function handleStudentInput(){
+studentId.value=studentId.value.replace(/[^0-9]/g,"").slice(0,4);
+var id=studentId.value;
+if(!id){
+setMessage("","ℹ️","학번 입력 후 인증 진행");
+}else if(isValidStudentId(id)){
+setMessage("","🟦",id+"번 인증 대기 상태입니다.");
+}else if(id.length===4){
+setMessage("error","❌","참여 가능 학번 범위에 포함되지 않습니다.");
+}else{
+setMessage("","ℹ️","4자리 학번 입력 중");
+}
+updateStudentProgress(id);
+renderDates();
+}
+function bindEvents(){
+studentId.addEventListener("input",handleStudentInput);
+verifyForm.addEventListener("submit",handleSubmit);
+testMode.addEventListener("change",function(){testDate.disabled=!testMode.checked;updateStatus()});
+testDate.addEventListener("change",updateStatus);
+makeQrBtn.addEventListener("click",generateQr);
+copyUrlBtn.addEventListener("click",copyQrUrl);
+openUrlBtn.addEventListener("click",openQrUrl);
+resetBtn.addEventListener("click",resetRecords);
+popupClose.addEventListener("click",closePopup);
+popupWrap.addEventListener("click",function(event){if(event.target===popupWrap){closePopup()}});
+document.addEventListener("keydown",function(event){if(event.key==="Escape"){closePopup()}});
+}
+function init(){
+VALID_DATES=makeValidDates();
+qrUrl.value=getPageUrl();
+bindEvents();
+generateQr();
+updateStatus();
+renderDates();
+}
+if(document.readyState==="loading"){document.addEventListener("DOMContentLoaded",init)}else{init()}
+})();
+
